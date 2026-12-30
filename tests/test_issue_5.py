@@ -158,3 +158,55 @@ def test_generate_passes_enable_thinking_flag_to_parsers():
             "includeThoughts": True
         }
         assert len(session.calls) == 2
+
+
+def test_generate_uses_request_time_thinking_flag_snapshot():
+    data = response_data(
+        [{"thought": True, "text": "snapshot thought"}, {"text": "ordinary text"}]
+    )
+    event = b"data: " + json.dumps(data).encode("utf-8") + b"\n\n"
+
+    class MutatingResponse(FakeResponse):
+        def __init__(self, request):
+            super().__init__(data, (event[:11], event[11:]))
+            self.request = request
+
+        async def __aenter__(self):
+            # Simulate shared configuration changing during network I/O.
+            await asyncio.sleep(0)
+            self.request.gen_config.enable_thinking = (
+                not self.request.gen_config.enable_thinking
+            )
+            return self
+
+    for stream in (False, True):
+        for initial_thinking in (False, True):
+            request = ApiRequest(
+                api_key="k",
+                preset=ConnectionPreset(
+                    name="snapshot-test",
+                    api_type=ApiType.GOOGLE,
+                    api_base="https://example.test/v1beta",
+                    model="gemini-banana-pro",
+                    stream=stream,
+                    api_keys=["k"],
+                ),
+                gen_config=GenerationConfig(
+                    prompt="draw a cat", enable_thinking=initial_thinking
+                ),
+            )
+            session = FakeSession(MutatingResponse(request))
+            result = asyncio.run(GoogleProvider(session).generate(request))
+            assert not result.is_err()
+            assert request.gen_config.enable_thinking is not initial_thinking
+            assert "ordinary text" in result.value.text_content
+            assert ("snapshot thought" in result.value.text_content) is initial_thinking
+            assert ("[Thinking]" in result.value.text_content) is initial_thinking
+            if not initial_thinking:
+                assert result.value.text_content == "ordinary text"
+            config = session.calls[0][1]["json"]["generationConfig"]
+            if initial_thinking:
+                assert config["thinkingConfig"] == {"includeThoughts": True}
+            else:
+                assert "thinkingConfig" not in config
+            assert len(session.calls) == 1
