@@ -104,9 +104,7 @@ class GoogleProvider(BaseProvider):
                                     else part.get("text", "")
                                 )
                                 if isinstance(thought_text, str) and thought_text:
-                                    collected_text.append(f"
-[Thinking]: {thought_text}
-")
+                                    collected_text.append(f"\n[Thinking]: {thought_text}\n")
                         elif "text" in part:
                             collected_text.append(part["text"])
                         if "inlineData" in part:
