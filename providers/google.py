@@ -50,17 +50,21 @@ class GoogleProvider(BaseProvider):
                     return Err(self._http_error(resp.status, await resp.text()))
 
                 if enable_stream:
-                    return await self._process_stream_response(resp, clean_model_name)
+                    return await self._process_stream_response(
+                        resp, clean_model_name, request.gen_config.enable_thinking
+                    )
                 else:
                     data = await resp.json()
-                    return self._process_unary_response(data, clean_model_name)
+                    return self._process_unary_response(
+                        data, clean_model_name, request.gen_config.enable_thinking
+                    )
 
         except Exception as e:
             error, _ = self.convert_exception(e)
             return Err(error)
 
     async def _process_stream_response(
-        self, resp: aiohttp.ClientResponse, model_name: str
+        self, resp: aiohttp.ClientResponse, model_name: str, enable_thinking: bool = False
     ) -> Result[GenResult, PluginError]:
         collected_text = []
         collected_images = []
@@ -92,14 +96,23 @@ class GoogleProvider(BaseProvider):
                     parts = content.get("parts", [])
 
                     for part in parts:
-                        if "text" in part:
+                        if part.get("thought"):
+                            if enable_thinking:
+                                thought_text = (
+                                    part["thought"]
+                                    if isinstance(part["thought"], str)
+                                    else part.get("text", "")
+                                )
+                                if isinstance(thought_text, str) and thought_text:
+                                    collected_text.append(f"
+[Thinking]: {thought_text}
+")
+                        elif "text" in part:
                             collected_text.append(part["text"])
                         if "inlineData" in part:
                             b64_data = part["inlineData"].get("data")
                             if b64_data:
                                 collected_images.append(base64.b64decode(b64_data))
-                        if "thought" in part and part["thought"]:
-                            collected_text.append(f"\n[Thinking]: {part['thought']}\n")
 
                 except json.JSONDecodeError:
                     continue
@@ -134,7 +147,7 @@ class GoogleProvider(BaseProvider):
         )
 
     def _process_unary_response(
-        self, data: dict, model_name: str
+        self, data: dict, model_name: str, enable_thinking: bool = False
     ) -> Result[GenResult, PluginError]:
         candidates = data.get("candidates", [])
         if not candidates:
@@ -158,14 +171,21 @@ class GoogleProvider(BaseProvider):
         images_list = []
 
         for part in parts:
-            if "text" in part:
+            if part.get("thought"):
+                if enable_thinking:
+                    thought_text = (
+                        part["thought"]
+                        if isinstance(part["thought"], str)
+                        else part.get("text", "")
+                    )
+                    if isinstance(thought_text, str) and thought_text:
+                        text_list.append(f"[Thinking] {thought_text}")
+            elif "text" in part:
                 text_list.append(part["text"])
             if "inlineData" in part:
                 b64_data = part["inlineData"].get("data")
                 if b64_data:
                     images_list.append(base64.b64decode(b64_data))
-            if "thought" in part:
-                text_list.append(f"[Thinking] {part['thought']}")
 
         if not text_list and not images_list:
             return Err(PluginError(APIErrorType.UNKNOWN, "未收到有效内容"))
