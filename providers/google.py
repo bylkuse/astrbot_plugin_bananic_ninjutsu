@@ -14,6 +14,7 @@ class GoogleProvider(BaseProvider):
     async def generate(self, request: ApiRequest) -> Result[GenResult, PluginError]:
         model = request.preset.model
         clean_model_name = model.replace("models/", "")
+        enable_thinking = request.gen_config.enable_thinking
         if clean_model_name.lower().startswith("imagen"):
             return Err(
                 PluginError(
@@ -51,12 +52,12 @@ class GoogleProvider(BaseProvider):
 
                 if enable_stream:
                     return await self._process_stream_response(
-                        resp, clean_model_name, request.gen_config.enable_thinking
+                        resp, clean_model_name, enable_thinking
                     )
                 else:
                     data = await resp.json()
                     return self._process_unary_response(
-                        data, clean_model_name, request.gen_config.enable_thinking
+                        data, clean_model_name, enable_thinking
                     )
 
         except Exception as e:
